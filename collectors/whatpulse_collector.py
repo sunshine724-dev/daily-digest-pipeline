@@ -1,90 +1,125 @@
 """
 WhatPulse収集モジュール
-WhatPulse Client API（ローカル）から入力デバイス・ネットワーク統計データを取得する。
+WhatPulseクライアントがローカルに持つ SQLite DB（whatpulse.db）を、対象日の分だけ集計する。
 
-WhatPulseクライアントの「Client API」が有効になっている必要がある。
-デフォルトポート: 3490
+Client API の /v1/unpulsed は「最後のパルス以降の累計」で日付を指定できず、
+補完で複数日をまとめて作るとどの日にも同じ値が入るため、DB の日別・時間別の記録を読む（DLY-45）。
+DB の day / hour 列は端末のローカル時刻（JST）で記録されている。
 """
 
 import logging
-from typing import TypedDict
-
-import requests
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from typing import Literal, TypedDict
 
 import config
 
 logger = logging.getLogger(__name__)
 
+_BYTES_PER_MB = 1024 * 1024
+_SQLITE_BUSY_TIMEOUT_SECONDS = 10
+
 
 class WhatPulseStats(TypedDict):
-    """WhatPulse統計データ"""
+    """WhatPulse統計データ（対象日 0:00〜24:00 の合計）"""
     keys: int                # キーボード打鍵数
     clicks: int              # マウスクリック数
     scrolls: int             # スクロール数
     download_mb: float       # ダウンロード量（MB）
     upload_mb: float         # アップロード量（MB）
-    uptime_seconds: int      # 稼働時間（秒）
 
 
-def collect(target_date_str: str = "") -> WhatPulseStats | None:
+class WhatPulseResult(TypedDict):
     """
-    WhatPulse Client APIから統計データを取得する。
+    WhatPulse の収集結果。
 
-    WhatPulseのローカルAPIは日別フィルタリングを直接サポートしていないため、
-    /v1/unpulsed（最後のパルス以降の統計）を取得する。
-    日次パイプライン実行後にパルスすることで、1日分のデータとして扱える。
+    status:
+        ok      … stats に対象日の値が入っている
+        no_data … DB は読めたが対象日のキー入力・クリックが無い（PC を使っていない日）
+        error   … DB を読めなかった。error に理由が入る
+    """
+    status: Literal["ok", "no_data", "error"]
+    stats: WhatPulseStats | None
+    error: str
+
+
+def collect(target_date_str: str) -> WhatPulseResult:
+    """
+    WhatPulse のローカル DB から対象日の統計を集計する。
 
     Args:
-        target_date_str: YYYY-MM-DD形式の日付文字列（現在は未使用、将来の拡張用）
+        target_date_str: YYYY-MM-DD 形式の対象日（JST）
 
     Returns:
-        WhatPulseStatsの辞書、または取得失敗時はNone
+        WhatPulseResult。DB が見つからない・読めないときも例外にせず status="error" で返す
     """
-    base_url = config.WHATPULSE_API_BASE.rstrip("/")
+    db_path = config.WHATPULSE_DB_PATH
+    if db_path is None:
+        return _error("WHATPULSE_DB_PATH が設定されていません")
+    if not db_path.exists():
+        return _error(f"DB が見つかりません: {db_path}")
 
     try:
-        # unpulsed統計を取得（最後のパルス以降のローカルデータ）
-        unpulsed_url = f"{base_url}/v1/unpulsed"
-        resp = requests.get(unpulsed_url, timeout=5)
-        resp.raise_for_status()
-        data = resp.json()
+        with closing(_connect_read_only(db_path)) as conn:
+            stats = _aggregate(conn, target_date_str)
+    except sqlite3.Error as e:
+        return _error(f"DB を読めませんでした: {e}")
 
-        # レスポンスからデータを抽出
-        keys = int(data.get("keys", 0))
-        clicks = int(data.get("clicks", 0))
-        scrolls = int(data.get("scrolls", 0))
+    if stats is None:
+        logger.info(f"WhatPulse: {target_date_str} の記録はありません。")
+        return WhatPulseResult(status="no_data", stats=None, error="")
 
-        # download/uploadはバイト単位で返されるのでMBに変換
-        download_bytes = float(data.get("download", 0))
-        upload_bytes = float(data.get("upload", 0))
-        download_mb = download_bytes / (1024 * 1024)
-        upload_mb = upload_bytes / (1024 * 1024)
+    logger.info(
+        f"WhatPulse: keys={stats['keys']}, clicks={stats['clicks']}, "
+        f"scrolls={stats['scrolls']}, DL={stats['download_mb']:.1f}MB, "
+        f"UL={stats['upload_mb']:.1f}MB"
+    )
+    return WhatPulseResult(status="ok", stats=stats, error="")
 
-        # 稼働時間（秒）
-        uptime = int(data.get("uptime", 0))
 
-        stats = WhatPulseStats(
-            keys=keys,
-            clicks=clicks,
-            scrolls=scrolls,
-            download_mb=round(download_mb, 2),
-            upload_mb=round(upload_mb, 2),
-            uptime_seconds=uptime,
-        )
+def _error(message: str) -> WhatPulseResult:
+    logger.error(f"WhatPulse: {message}")
+    return WhatPulseResult(status="error", stats=None, error=message)
 
-        logger.info(
-            f"WhatPulse: keys={keys}, clicks={clicks}, scrolls={scrolls}, "
-            f"DL={download_mb:.1f}MB, UL={upload_mb:.1f}MB, uptime={uptime}s"
-        )
-        return stats
 
-    except requests.ConnectionError:
-        logger.warning("WhatPulseに接続できません（クライアントが起動していないか、Client APIが無効です）。")
+def _connect_read_only(db_path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(
+        f"{db_path.as_uri()}?mode=ro",
+        uri=True,
+        timeout=_SQLITE_BUSY_TIMEOUT_SECONDS,
+    )
+
+
+def _sum_for_day(conn: sqlite3.Connection, sql: str, day: str) -> tuple[int, ...]:
+    row = conn.execute(sql, (day,)).fetchone()
+    return tuple(value or 0 for value in row)
+
+
+def _aggregate(conn: sqlite3.Connection, day: str) -> WhatPulseStats | None:
+    keys, key_rows = _sum_for_day(
+        conn, "SELECT SUM(count), COUNT(*) FROM keypresses WHERE day = ?", day
+    )
+    clicks, click_rows = _sum_for_day(
+        conn, "SELECT SUM(count), COUNT(*) FROM mouseclicks WHERE day = ?", day
+    )
+    (scrolls,) = _sum_for_day(
+        conn, "SELECT SUM(count) FROM mousescrolls WHERE day = ?", day
+    )
+    download, upload = _sum_for_day(
+        conn,
+        "SELECT SUM(download), SUM(upload) FROM network_interface_bandwidth WHERE day = ?",
+        day,
+    )
+
+    # uptime_hour はスリープ中に自動で起きた時間も数えるので、使ったかどうかは入力の有無で決める
+    if key_rows == 0 and click_rows == 0:
         return None
-    except requests.RequestException as e:
-        logger.error(f"WhatPulse APIエラー: {e}")
-        return None
-    except Exception as e:
-        logger.error(f"WhatPulse収集でエラーが発生しました: {e}")
-        return None
 
+    return WhatPulseStats(
+        keys=keys,
+        clicks=clicks,
+        scrolls=scrolls,
+        download_mb=round(download / _BYTES_PER_MB, 2),
+        upload_mb=round(upload / _BYTES_PER_MB, 2),
+    )

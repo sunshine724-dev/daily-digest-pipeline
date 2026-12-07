@@ -327,3 +327,141 @@ class TestBuildTimeline:
     def test_skips_events_without_timestamp(self):
         """timestamp の無いイベントは時間帯に入れないこと"""
         assert self._build([{"duration": 60, "data": {"app": "Code.exe"}}]) == []
+
+
+class TestWhatPulseCollector:
+    """WhatPulse 収集モジュールのテスト（ローカル DB の日別集計）"""
+
+    _SCHEMA = """
+        CREATE TABLE keypresses (day DATE, hour INTEGER, count INTEGER, profile_id INTEGER);
+        CREATE TABLE mouseclicks (day DATE, hour INTEGER, count INTEGER, profile_id INTEGER);
+        CREATE TABLE mousescrolls (
+            day DATE, hour INTEGER, direction INTEGER, count INTEGER, profile_id INTEGER
+        );
+        CREATE TABLE network_interface_bandwidth (
+            day DATE, hour INTEGER, download INTEGER, upload INTEGER,
+            download_external INTEGER, upload_external INTEGER, mac_address VARCHAR
+        );
+    """
+
+    def _make_db(self, tmp_path):
+        import sqlite3
+
+        db_path = tmp_path / "Application Support" / "whatpulse.db"
+        db_path.parent.mkdir()
+        conn = sqlite3.connect(db_path)
+        conn.executescript(self._SCHEMA)
+        conn.executemany(
+            "INSERT INTO keypresses VALUES (?, ?, ?, 0)",
+            [("2026-12-03", 9, 100), ("2026-12-03", 23, 50), ("2026-12-05", 0, 999)],
+        )
+        conn.executemany(
+            "INSERT INTO mouseclicks VALUES (?, ?, ?, 0)",
+            [("2026-12-03", 9, 30), ("2026-12-02", 23, 999)],
+        )
+        conn.executemany(
+            "INSERT INTO mousescrolls VALUES (?, ?, ?, ?, 0)",
+            [("2026-12-03", 9, 1, 5), ("2026-12-03", 9, 2, 7)],
+        )
+        conn.executemany(
+            "INSERT INTO network_interface_bandwidth VALUES (?, ?, ?, ?, 0, 0, ?)",
+            [
+                ("2026-12-03", 9, 1024 * 1024, 512 * 1024, "AA"),
+                ("2026-12-03", 9, 1024 * 1024, 0, "BB"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+        return db_path
+
+    def test_sums_only_target_day(self, tmp_path, monkeypatch):
+        """対象日の行だけを合計し、前後の日の値が混ざらないこと"""
+        import config
+        from collectors import whatpulse_collector
+
+        monkeypatch.setattr(config, "WHATPULSE_DB_PATH", self._make_db(tmp_path))
+
+        result = whatpulse_collector.collect("2026-12-03")
+
+        assert result["status"] == "ok"
+        assert result["stats"] == {
+            "keys": 150,
+            "clicks": 30,
+            "scrolls": 12,
+            "download_mb": 2.0,
+            "upload_mb": 0.5,
+        }
+
+    def test_day_without_input_is_no_data(self, tmp_path, monkeypatch):
+        """キー入力・クリックが無い日は、ほかの記録があっても no_data になること"""
+        import sqlite3
+
+        import config
+        from collectors import whatpulse_collector
+
+        db_path = self._make_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO network_interface_bandwidth VALUES ('2026-12-04', 0, 100, 100, 0, 0, 'AA')"
+        )
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr(config, "WHATPULSE_DB_PATH", db_path)
+
+        result = whatpulse_collector.collect("2026-12-04")
+
+        assert result == {"status": "no_data", "stats": None, "error": ""}
+
+    def test_missing_db_is_error(self, tmp_path, monkeypatch):
+        """DB が無いときは例外にせず error を返すこと"""
+        import config
+        from collectors import whatpulse_collector
+
+        monkeypatch.setattr(config, "WHATPULSE_DB_PATH", tmp_path / "missing.db")
+
+        result = whatpulse_collector.collect("2026-12-03")
+
+        assert result["status"] == "error"
+        assert result["stats"] is None
+        assert "見つかりません" in result["error"]
+
+    def test_unset_db_path_is_error(self, monkeypatch):
+        """DB の場所が決まっていない端末では error を返すこと"""
+        import config
+        from collectors import whatpulse_collector
+
+        monkeypatch.setattr(config, "WHATPULSE_DB_PATH", None)
+
+        result = whatpulse_collector.collect("2026-12-03")
+
+        assert result["status"] == "error"
+        assert "WHATPULSE_DB_PATH" in result["error"]
+
+    def test_unexpected_schema_is_error(self, tmp_path, monkeypatch):
+        """WhatPulse の更新で表の形が変わって読めないときは error を返すこと"""
+        import sqlite3
+
+        import config
+        from collectors import whatpulse_collector
+
+        db_path = tmp_path / "whatpulse.db"
+        sqlite3.connect(db_path).close()
+        monkeypatch.setattr(config, "WHATPULSE_DB_PATH", db_path)
+
+        result = whatpulse_collector.collect("2026-12-03")
+
+        assert result["status"] == "error"
+        assert "読めませんでした" in result["error"]
+
+    def test_opens_db_read_only(self, tmp_path, monkeypatch):
+        """DB を読み取り専用で開き、書き込めないこと"""
+        import sqlite3
+
+        import pytest
+
+        from collectors import whatpulse_collector
+
+        conn =whatpulse_collector._connect_read_only(self._make_db(tmp_path))
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("DELETE FROM keypresses")
+        conn.close()

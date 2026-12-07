@@ -71,7 +71,24 @@ CHROME_HISTORY_PATH: Path = (
 )
 
 # === WhatPulse ===
-WHATPULSE_API_BASE: str = os.getenv("WHATPULSE_API_BASE", "http://localhost:3490")
+def default_whatpulse_db_path(platform: str) -> Path | None:
+    """
+    WhatPulse のローカル DB の既定の場所を返す。
+
+    Win は場所を実機で確かめるまで既定値を持たない（DLY-45）。None なら .env の
+    WHATPULSE_DB_PATH が要る。
+    """
+    if platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "WhatPulse" / "whatpulse.db"
+    return None
+
+
+_whatpulse_db_path_env = os.getenv("WHATPULSE_DB_PATH", "")
+WHATPULSE_DB_PATH: Path | None = (
+    Path(_whatpulse_db_path_env).expanduser()
+    if _whatpulse_db_path_env
+    else default_whatpulse_db_path(sys.platform)
+)
 
 # === 出力設定 ===
 MAX_HIGHLIGHTS: int = 5

@@ -72,7 +72,7 @@ def collect_all(target_date_str: str) -> dict:
         "chrome_sites": [],
         "activity": {"app_times": [], "timeline": []},
         "calendar_events": [],
-        "whatpulse_stats": None,
+        "whatpulse": None,
     }
 
     # 収集タスクの定義
@@ -86,7 +86,7 @@ def collect_all(target_date_str: str) -> dict:
         ),
         "gcal": ("calendar_events", lambda: gcal_collector.collect(target_date_str)),
         "whatpulse": (
-            "whatpulse_stats",
+            "whatpulse",
             lambda: whatpulse_collector.collect(target_date_str),
         ),
     }
@@ -110,8 +110,10 @@ def collect_all(target_date_str: str) -> dict:
             try:
                 result = future.result()
                 results[key] = result
-                # WhatPulseはリストではなく辞書またはNoneを返す
-                if isinstance(result, dict):
+                # WhatPulse は失敗も例外にせず status 付きの辞書で返す
+                if isinstance(result, dict) and result.get("status") == "error":
+                    logger.error(f"❌ {name} 収集失敗: {result['error']}")
+                elif isinstance(result, dict):
                     logger.info(f"✅ {name} 収集完了")
                 elif result is None:
                     logger.info(f"⚠️ {name} データなし")
@@ -277,7 +279,7 @@ def main() -> None:
             chrome_sites=data["chrome_sites"],
             app_times=data["app_times"],
             calendar_events=data["calendar_events"],
-            whatpulse_stats=data["whatpulse_stats"],
+            whatpulse=data["whatpulse"],
             target_date_str=target_date_str,
             timeline=data["timeline"],
         )

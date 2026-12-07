@@ -12,7 +12,7 @@ from collectors.github_collector import GitHubRepoActivity
 from collectors.chrome_collector import ChromeSiteInfo
 from collectors.activitywatch_collector import AppTimeEntry, TimelineSlot
 from collectors.gcal_collector import CalendarEventInfo
-from collectors.whatpulse_collector import WhatPulseStats
+from collectors.whatpulse_collector import WhatPulseResult, WhatPulseStats
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +77,52 @@ def format_duration(seconds: float) -> str:
     return f"{minutes}m"
 
 
+WHATPULSE_SECTION_HEADING = "### ⌨️ Input & Network (WhatPulse)"
+WHATPULSE_NO_DATA_TEXT = "この日は WhatPulse の記録なし（PC 未使用）"
+
+
+def format_whatpulse_highlight(stats: WhatPulseStats) -> str:
+    """Highlights に載せる WhatPulse の1行を返す。"""
+    return f"キー入力: {stats['keys']:,}回 / クリック: {stats['clicks']:,}回"
+
+
+def format_whatpulse_table(stats: WhatPulseStats) -> list[str]:
+    """WhatPulse の表（見出しを除く Markdown の行）を返す。"""
+    return [
+        "| 項目 | 値 |",
+        "|------|-----|",
+        f"| キー入力 | {stats['keys']:,} 回 |",
+        f"| クリック | {stats['clicks']:,} 回 |",
+        f"| スクロール | {stats['scrolls']:,} 回 |",
+        f"| ダウンロード | {stats['download_mb']:.1f} MB |",
+        f"| アップロード | {stats['upload_mb']:.1f} MB |",
+    ]
+
+
+def format_whatpulse_section(result: WhatPulseResult) -> list[str]:
+    """
+    WhatPulse の節（見出し＋本文）を返す。
+
+    記録が無い日と DB を読めなかった日は、表の代わりにその旨を書く。
+    0 や別の日の値を入れて「その PC を使った」と読まれないようにするため。
+    """
+    lines = [WHATPULSE_SECTION_HEADING]
+    if result["status"] == "ok" and result["stats"]:
+        lines.extend(format_whatpulse_table(result["stats"]))
+    elif result["status"] == "no_data":
+        lines.append(WHATPULSE_NO_DATA_TEXT)
+    else:
+        lines.append(f"取得できませんでした（{result['error']}）")
+    return lines
+
+
 def generate_highlights(
     notion_pages: list[NotionPageInfo],
     github_repos: list[GitHubRepoActivity],
     chrome_sites: list[ChromeSiteInfo],
     app_times: list[AppTimeEntry],
     calendar_events: list[CalendarEventInfo] | None = None,
-    whatpulse_stats: WhatPulseStats | None = None,
+    whatpulse: WhatPulseResult | None = None,
 ) -> list[str]:
     """
     各データソースからハイライト項目（最大5つ）を自動生成する。
@@ -121,11 +160,8 @@ def generate_highlights(
         top_site = chrome_sites[0]
         highlights.append(f"{top_site['title']} を最も閲覧（{top_site['visit_count']}回）")
 
-    # WhatPulseからハイライト生成
-    if whatpulse_stats:
-        keys = whatpulse_stats['keys']
-        clicks = whatpulse_stats['clicks']
-        highlights.append(f"キー入力: {keys:,}回 / クリック: {clicks:,}回")
+    if whatpulse and whatpulse["stats"]:
+        highlights.append(format_whatpulse_highlight(whatpulse["stats"]))
 
     return highlights[:config.MAX_HIGHLIGHTS]
 
@@ -136,7 +172,7 @@ def format_digest(
     chrome_sites: list[ChromeSiteInfo],
     app_times: list[AppTimeEntry],
     calendar_events: list[CalendarEventInfo] | None = None,
-    whatpulse_stats: WhatPulseStats | None = None,
+    whatpulse: WhatPulseResult | None = None,
     target_date_str: str = "",
     timeline: list[TimelineSlot] | None = None,
 ) -> str:
@@ -163,7 +199,7 @@ def format_digest(
     lines.append("")
 
     # === ハイライト ===
-    highlights = generate_highlights(notion_pages, github_repos, chrome_sites, app_times, calendar_events, whatpulse_stats)
+    highlights = generate_highlights(notion_pages, github_repos, chrome_sites, app_times, calendar_events, whatpulse)
     if highlights:
         lines.append("### 🔖 Highlights")
         for i, h in enumerate(highlights, 1):
@@ -208,6 +244,8 @@ def format_digest(
         lines.append("### ⏱ Time Tracking")
         lines.append("| アプリ | 時間 |")
         lines.append("|--------|------|")
+        total_seconds = sum(entry["duration_seconds"] for entry in app_times)
+        lines.append(f"| 合計（操作していた時間） | {format_duration(total_seconds)} |")
         for entry in app_times[:10]:
             dur = format_duration(entry["duration_seconds"])
             lines.append(f"| {entry['app_name']} | {dur} |")
@@ -221,18 +259,8 @@ def format_digest(
         lines.append("")
 
     # === WhatPulse入力・ネットワーク ===
-    if whatpulse_stats:
-        lines.append("### ⌨️ Input & Network (WhatPulse)")
-        lines.append("| 項目 | 値 |")
-        lines.append("|------|-----|")
-        lines.append(f"| キー入力 | {whatpulse_stats['keys']:,} 回 |")
-        lines.append(f"| クリック | {whatpulse_stats['clicks']:,} 回 |")
-        lines.append(f"| スクロール | {whatpulse_stats['scrolls']:,} 回 |")
-        lines.append(f"| ダウンロード | {whatpulse_stats['download_mb']:.1f} MB |")
-        lines.append(f"| アップロード | {whatpulse_stats['upload_mb']:.1f} MB |")
-        uptime_h = whatpulse_stats['uptime_seconds'] // 3600
-        uptime_m = (whatpulse_stats['uptime_seconds'] % 3600) // 60
-        lines.append(f"| 稼働時間 | {uptime_h}h {uptime_m:02d}m |")
+    if whatpulse:
+        lines.extend(format_whatpulse_section(whatpulse))
         lines.append("")
 
     # === 15分ごとの時間帯（日次ログの突き合わせ用。人が見るときは閉じておく） ===

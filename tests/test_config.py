@@ -33,3 +33,15 @@ class TestParseCollectors:
 
     def test_empty_string_is_empty(self):
         assert config.parse_collectors("") == ()
+
+
+class TestWhatPulseDbPath:
+    """WhatPulse の DB の既定の場所のテスト"""
+
+    def test_mac_has_default_path(self):
+        path = config.default_whatpulse_db_path("darwin")
+        assert path is not None
+        assert path.parts[-3:] == ("Application Support", "WhatPulse", "whatpulse.db")
+
+    def test_win_has_no_default_until_confirmed(self):
+        assert config.default_whatpulse_db_path("win32") is None

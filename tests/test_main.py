@@ -39,6 +39,19 @@ class TestCollectAll:
         assert result["app_times"] == [{"app_name": "Code", "duration_seconds": 60}]
         assert result["timeline"] == [{"start": "09:00", "apps": []}]
 
+    @patch("main.whatpulse_collector")
+    def test_whatpulse_error_is_logged_as_failure(self, whatpulse, monkeypatch, caplog):
+        monkeypatch.setattr(config, "COLLECTORS", ("whatpulse",))
+        error = {"status": "error", "stats": None, "error": "DB が見つかりません: x"}
+        whatpulse.collect.return_value = error
+
+        with caplog.at_level("INFO"):
+            result = collect_all("2026-12-03")
+
+        assert result["whatpulse"] == error
+        assert "❌ whatpulse 収集失敗: DB が見つかりません: x" in caplog.text
+        assert "✅ whatpulse" not in caplog.text
+
     @patch("main.activitywatch_collector")
     def test_activity_defaults_to_empty_when_not_collected(
         self, activitywatch, monkeypatch

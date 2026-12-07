@@ -142,3 +142,64 @@ class TestFormatDigestTimeline:
     def test_no_timeline_section_without_data(self):
         """時間帯のデータが無ければ節を出さないこと"""
         assert "Timeline" not in format_digest([], [], [], [])
+
+
+_WHATPULSE_STATS = {
+    "keys": 13694,
+    "clicks": 3405,
+    "scrolls": 2378,
+    "download_mb": 2741.7,
+    "upload_mb": 100.0,
+}
+
+
+class TestFormatDigestWhatPulse:
+    """format_digest の WhatPulse の節のテスト"""
+
+    def test_ok_shows_table_and_highlight(self):
+        result = format_digest(
+            [], [], [], [],
+            whatpulse={"status": "ok", "stats": _WHATPULSE_STATS, "error": ""},
+        )
+
+        assert "1. キー入力: 13,694回 / クリック: 3,405回" in result
+        assert "| キー入力 | 13,694 回 |" in result
+        assert "稼働時間" not in result
+
+    def test_no_data_says_unused_without_numbers(self):
+        result = format_digest(
+            [], [], [], [],
+            whatpulse={"status": "no_data", "stats": None, "error": ""},
+        )
+
+        assert "### ⌨️ Input & Network (WhatPulse)" in result
+        assert "この日は WhatPulse の記録なし（PC 未使用）" in result
+        assert "キー入力" not in result
+
+    def test_error_shows_reason_without_numbers(self):
+        result = format_digest(
+            [], [], [], [],
+            whatpulse={"status": "error", "stats": None, "error": "DB が見つかりません: x"},
+        )
+
+        assert "取得できませんでした（DB が見つかりません: x）" in result
+        assert "キー入力" not in result
+
+    def test_not_collected_has_no_section(self):
+        assert "WhatPulse" not in format_digest([], [], [], [])
+
+
+class TestFormatDigestTimeTrackingTotal:
+    """Time Tracking の合計行のテスト"""
+
+    def test_total_counts_all_apps_not_only_top_ten(self):
+        aw = [{"app_name": f"app{i}", "duration_seconds": 600} for i in range(12)]
+
+        result = format_digest([], [], [], aw)
+
+        lines = result.splitlines()
+        header = lines.index("| アプリ | 時間 |")
+        assert lines[header + 2] == "| 合計（操作していた時間） | 2h 00m |"
+
+    def test_no_total_without_activity(self):
+        assert "合計（操作していた時間）" not in format_digest([], [], [], [])

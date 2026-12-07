@@ -30,7 +30,7 @@
 | **Chrome** | 指定日の閲覧履歴（訪問回数順） |
 | **ActivityWatch** | アプリ別の使用時間 |
 | **Google Calendar** | 指定日の予定一覧 |
-| **WhatPulse** | キー入力数・クリック数・スクロール数・ネットワーク使用量・稼働時間 |
+| **WhatPulse** | キー入力数・クリック数・スクロール数・ネットワーク使用量 |
 
 ## Notionデータベース構成
 
@@ -65,7 +65,7 @@ Copy-Item .env.example .env
 # - MCP_LOG_DB_ID      ← NotionデータベースのID（URLから取得）
 # - GITHUB_TOKEN
 # - GITHUB_USERNAME
-# - WHATPULSE_API_BASE  ← デフォルト: http://localhost:3490（通常は変更不要）
+# - WHATPULSE_DB_PATH   ← WhatPulse のローカル DB。Mac は空でよい。Win は場所を確かめて設定する
 # - TARGET_DATE_OFFSET_DAYS ← 対象日をずらす日数（既定: -1 で前日）
 # - DEVICE_NAME ← 空なら OS から Win / Mac を決める（通常は変更不要）
 # - COLLECTORS ← 収集対象（空なら Win は全部、Mac は activitywatch,whatpulse）
@@ -173,6 +173,8 @@ daily-digest-pipeline/
 - 各収集モジュールは **独立して動作** します。特定のサービスが利用できなくても、他のデータは正常に収集されます（graceful degradation）
 - Chrome履歴はブラウザが使用中でも読み取り可能（一時コピーを使用）
 - ActivityWatchが起動していない場合は自動的にスキップされます
-- **WhatPulse** はClient APIを有効にする必要があります（クライアント設定 → Client API → 有効化、デフォルトポート `3490`）。起動していない場合は自動的にスキップされます
-- WhatPulseは `/v1/unpulsed`（最後のパルス以降の統計）を取得します。正確な日次データを得るには、パイプライン実行後にパルスすることを推奨します
+- **WhatPulse** はクライアントがローカルに持つ SQLite DB（Mac: `~/Library/Application Support/WhatPulse/whatpulse.db`）を読み取り専用で開き、対象日（JST）の分だけ集計します。Client API は使いません
+  - キー入力・クリックが無い日は、表の代わりに「この日は WhatPulse の記録なし（PC 未使用）」と書きます
+  - DB が見つからない・読めないときは「取得できませんでした（理由）」と書き、ログに ERROR を出します
+- **稼働時間**は Time Tracking の先頭行「合計（操作していた時間）」で、ActivityWatch の操作していた時間の合計です（WhatPulse の起動時間はスリープ中に自動で起きた時間も含むため使いません）
 - **未実行日の補完**は、Notionデータベース上の最新の `Date` から今日までの差分を自動計算して行われます。ローカルにSQLite等の状態管理ファイルは不要です
