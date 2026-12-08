@@ -97,12 +97,8 @@ def _sum_for_day(conn: sqlite3.Connection, sql: str, day: str) -> tuple[int, ...
 
 
 def _aggregate(conn: sqlite3.Connection, day: str) -> WhatPulseStats | None:
-    keys, key_rows = _sum_for_day(
-        conn, "SELECT SUM(count), COUNT(*) FROM keypresses WHERE day = ?", day
-    )
-    clicks, click_rows = _sum_for_day(
-        conn, "SELECT SUM(count), COUNT(*) FROM mouseclicks WHERE day = ?", day
-    )
+    (keys,) = _sum_for_day(conn, "SELECT SUM(count) FROM keypresses WHERE day = ?", day)
+    (clicks,) = _sum_for_day(conn, "SELECT SUM(count) FROM mouseclicks WHERE day = ?", day)
     (scrolls,) = _sum_for_day(
         conn, "SELECT SUM(count) FROM mousescrolls WHERE day = ?", day
     )
@@ -113,7 +109,7 @@ def _aggregate(conn: sqlite3.Connection, day: str) -> WhatPulseStats | None:
     )
 
     # uptime_hour はスリープ中に自動で起きた時間も数えるので、使ったかどうかは入力の有無で決める
-    if key_rows == 0 and click_rows == 0:
+    if keys == 0 and clicks == 0:
         return None
 
     return WhatPulseStats(

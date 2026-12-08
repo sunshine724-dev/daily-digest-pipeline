@@ -393,7 +393,7 @@ class TestWhatPulseCollector:
         }
 
     def test_day_without_input_is_no_data(self, tmp_path, monkeypatch):
-        """キー入力・クリックが無い日は、ほかの記録があっても no_data になること"""
+        """キー入力・クリックが 0 の日は、0 件の行やほかの記録があっても no_data になること"""
         import sqlite3
 
         import config
@@ -404,6 +404,7 @@ class TestWhatPulseCollector:
         conn.execute(
             "INSERT INTO network_interface_bandwidth VALUES ('2026-12-04', 0, 100, 100, 0, 0, 'AA')"
         )
+        conn.execute("INSERT INTO keypresses VALUES ('2026-12-04', 0, 0, 0)")
         conn.commit()
         conn.close()
         monkeypatch.setattr(config, "WHATPULSE_DB_PATH", db_path)

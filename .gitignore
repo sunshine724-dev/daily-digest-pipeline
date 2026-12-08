@@ -22,3 +22,6 @@ __pycache__/
 *.log
 logs/
 .log/
+
+# 過去分の書き換えツールのバックアップ（Notion のページの中身を含む）
+.backup/
