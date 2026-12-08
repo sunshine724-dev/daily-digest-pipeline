@@ -5,8 +5,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # ruff は単体のバイナリなので Python を用意しない。ubuntu-latest が 26.04 になり
+      # setup-python に 3.14.3 が無くて落ちたため（2026-12-08）。版は pre-commit と同じに固定
+      - uses: astral-sh/ruff-action@v4.1.0
         with:
-          python-version: "3.14.3"   # ← 次のステップで手元に合わせる
-      - run: pip install ruff
-      - run: ruff check . --select F
+          version: "0.6.9"
+          args: "check --select F"
