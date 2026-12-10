@@ -59,7 +59,8 @@ GITHUB_TOKEN: str = os.getenv("GITHUB_TOKEN", "")
 GITHUB_USERNAME: str = os.getenv("GITHUB_USERNAME", "")
 
 # === ActivityWatch ===
-AW_API_BASE: str = os.getenv("AW_API_BASE", "http://localhost:5600")
+# aw-server は IPv4 でしか待ち受けない。localhost だと requests が先に ::1 を試し、1回ごとに約2秒待つ
+AW_API_BASE: str = os.getenv("AW_API_BASE", "http://127.0.0.1:5600")
 
 # === Chrome ===
 CHROME_PROFILE: str = os.getenv("CHROME_PROFILE", "Default")
