@@ -139,6 +139,23 @@ python -m pytest tests/ -v
 
 `.github/workflows/ci.yml` により、**push / Pull Request 時に ruff lint が自動実行**されます。ローカルのpre-commitを入れ忘れても、リモート側で品質チェックが掛かります。
 
+## 活動ログ（研究・開発・ゲーム）
+
+Daily Digest とは別に、ActivityWatch の記録から「いつからいつまで何をしていたか」を活動ログDB に1回1行で書きます。
+
+- 15分ごとに一番長い種類を選び、同じ種類が30分以内の間で続けば1行につなげます。日をまたぐ作業は0時で分けます
+- **ウィンドウ名は判定にだけ使い、Notion には送りません**
+- 実行のたびに対象日と前の2日分を書き直すので、書き込みに一度失敗しても次の回で埋まります
+- 研究室やリポジトリの名前のような個人の語は、`activity_words.example.json` を `activity_words.json` に写して書きます。無いときは共通の語だけで判定します
+- 活動ログDB の ID は `.env` の `ACTIVITY_DB_ID` で変えられます
+
+決まりを変えたときや、過去の分を入れるときは次を使います。
+
+```
+python -m tools.backfill_activity --from 2026-10-03            # 書く行を出すだけ
+python -m tools.backfill_activity --from 2026-10-03 --apply    # 活動ログDB に書く
+```
+
 ## プロジェクト構成
 
 ```
@@ -147,6 +164,10 @@ daily-digest-pipeline/
 ├── main.py                # メインオーケストレータ（未実行日の自動補完ロジック含む）
 ├── formatter.py           # Markdown生成
 ├── uploader.py            # Notion DBへのページ作成・最新日付取得
+├── activity_log.py        # 研究・開発・ゲームを活動ログDB に1回1行で書く
+├── activity_rules.py      # ウィンドウを研究・開発・ゲームに分ける決まり
+├── claude_sessions.py     # Claude Code の会話が研究かどうかの判定
+├── activity_words.example.json  # 判定に使う個人の語の見本（本体は commit しない）
 ├── collectors/
 │   ├── notion_collector.py
 │   ├── github_collector.py

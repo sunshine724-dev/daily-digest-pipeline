@@ -4,7 +4,7 @@ ActivityWatch REST APIから今日の時間配分データを取得する。
 """
 
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import TypedDict
 
 import requests
@@ -159,6 +159,43 @@ def _empty_summary() -> ActivitySummary:
     return ActivitySummary(app_times=[], timeline=[])
 
 
+def fetch_day_events(target_date: date) -> list[dict] | None:
+    """
+    指定日（JST の 0:00〜24:00）のウィンドウイベントを返す。
+    afk バケットがあれば、操作していた時間だけにする。
+
+    Args:
+        target_date: 対象日（JST）
+
+    Returns:
+        イベントの一覧。ウィンドウのバケットが無ければNone
+
+    Raises:
+        requests.RequestException: ActivityWatch に接続できない・エラーが返ったとき
+    """
+    base_url = config.AW_API_BASE.rstrip("/")
+    day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=_JST)
+    day_end = day_start + timedelta(days=1)
+
+    resp = requests.get(f"{base_url}/api/0/buckets", timeout=5)
+    resp.raise_for_status()
+    buckets = resp.json()
+
+    window_bucket_id = _find_bucket(buckets, "currentwindow")
+    if not window_bucket_id:
+        logger.warning("aw-watcher-window バケットが見つかりません。")
+        return None
+    afk_bucket_id = _find_bucket(buckets, "afkstatus")
+    if afk_bucket_id:
+        return _query_active_window_events(
+            base_url, window_bucket_id, afk_bucket_id, day_start, day_end
+        )
+
+    # 離席中も前面のアプリの時間として数えられるので、合計は実際の操作時間より長くなる
+    logger.warning("aw-watcher-afk バケットが見つからないため、離席中の時間も含めて集計します。")
+    return _fetch_window_events(base_url, window_bucket_id, day_start, day_end)
+
+
 def collect(target_date_str: str = "") -> ActivitySummary:
     """
     ActivityWatchから指定日のアプリ別時間配分と、15分ごとの時間帯別の使用アプリを取得する。
@@ -170,45 +207,17 @@ def collect(target_date_str: str = "") -> ActivitySummary:
     Returns:
         ActivitySummary。取得できなければ app_times・timeline とも空
     """
-    base_url = config.AW_API_BASE.rstrip("/")
-
     try:
-        # まず利用可能なバケットを取得
-        buckets_url = f"{base_url}/api/0/buckets"
-        resp = requests.get(buckets_url, timeout=5)
-        resp.raise_for_status()
-        buckets = resp.json()
-
-        window_bucket_id = _find_bucket(buckets, "currentwindow")
-        if not window_bucket_id:
-            logger.warning("aw-watcher-window バケットが見つかりません。")
-            return _empty_summary()
-        afk_bucket_id = _find_bucket(buckets, "afkstatus")
-
-        # 対象日の開始・終了時刻
         if not target_date_str:
             target_date_str = datetime.now(_JST).strftime("%Y-%m-%d")
+        target_start = datetime.strptime(target_date_str, "%Y-%m-%d").replace(tzinfo=_JST)
 
-        # target_date_str は "YYYY-MM-DD" なのでパースする
-        dt = datetime.strptime(target_date_str, "%Y-%m-%d").replace(tzinfo=_JST)
-        target_start = dt
-        tomorrow_start = target_start + timedelta(days=1)
-
-        if afk_bucket_id:
-            events = _query_active_window_events(
-                base_url, window_bucket_id, afk_bucket_id, target_start, tomorrow_start
-            )
-        else:
-            # 離席中も前面のアプリの時間として数えられるので、合計は実際の操作時間より長くなる
-            logger.warning(
-                "aw-watcher-afk バケットが見つからないため、離席中の時間も含めて集計します。"
-            )
-            events = _fetch_window_events(
-                base_url, window_bucket_id, target_start, tomorrow_start
-            )
+        events = fetch_day_events(target_start.date())
+        if events is None:
+            return _empty_summary()
 
         app_times = _sum_by_app(events)
-        timeline = _build_timeline(events, target_start, tomorrow_start)
+        timeline = _build_timeline(events, target_start, target_start + timedelta(days=1))
         logger.info(
             f"ActivityWatch: {len(app_times)}件のアプリ使用データと"
             f"{len(timeline)}個の時間帯を取得しました。"

@@ -12,7 +12,7 @@ import argparse
 import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 
 from collectors import (
@@ -23,6 +23,7 @@ from collectors import (
     gcal_collector,
     whatpulse_collector,
 )
+import activity_log
 import formatter
 import uploader
 import config
@@ -35,6 +36,10 @@ _JST = timezone(timedelta(hours=9))
 # Mac が DarkWake で数秒だけ起きた時点で起動すると、通信中に再スリープして
 # 何時間も止まるため、直近に操作がない回は実行しない
 _ACTIVE_USER_IDLE_LIMIT_SECONDS = 10 * 60
+
+# 定期起動は Daily Digest のページがあると次から何もしない。活動ログだけ失敗した日が
+# 抜けたままにならないよう、次の回で前の日の分も書き直す
+_ACTIVITY_REWRITE_DAYS = 2
 
 
 # ロギング設定
@@ -157,6 +162,14 @@ def build_target_dates(
         target_dates = [shifted_today_str]
 
     return target_dates
+
+
+def build_activity_dates(target_dates: list[str]) -> list[date]:
+    """活動ログを書く日の一覧を作る。対象日に、その前の数日を足す。"""
+    days = [date.fromisoformat(target_date) for target_date in target_dates]
+    first = min(days)
+    earlier = [first - timedelta(days=n) for n in range(_ACTIVITY_REWRITE_DAYS, 0, -1)]
+    return earlier + days
 
 
 def find_skip_reason(
@@ -299,6 +312,16 @@ def main() -> None:
         if not success:
             logger.error(f"❌ {target_date_str} の記録に失敗しました。")
             all_success = False
+
+    if "activitywatch" in config.COLLECTORS:
+        activity_dates = (
+            [date.fromisoformat(shifted_today_str)]
+            if args.dry_run
+            else build_activity_dates(target_dates)
+        )
+        for activity_date in activity_dates:
+            if not activity_log.update(activity_date, dry_run=args.dry_run):
+                all_success = False
 
     if all_success:
         logger.info("✅ Daily Digest Pipeline 完了")

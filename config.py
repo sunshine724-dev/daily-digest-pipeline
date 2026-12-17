@@ -53,6 +53,7 @@ COLLECTORS: tuple[str, ...] = (
 NOTION_API_TOKEN: str = os.getenv("NOTION_API_TOKEN", "")
 MCP_LOG_PAGE_ID: str = os.getenv("MCP_LOG_PAGE_ID", "8a6ce048c8e54b5db4c149a5ff5bb178")
 MCP_LOG_DB_ID: str = os.getenv("MCP_LOG_DB_ID", "")
+ACTIVITY_DB_ID: str = os.getenv("ACTIVITY_DB_ID", "439bafed6cdf8139aff9cfe4c27948d3")
 
 # === GitHub API ===
 GITHUB_TOKEN: str = os.getenv("GITHUB_TOKEN", "")
