@@ -1,12 +1,12 @@
 """
-過去の研究・開発・ゲームを、この端末の ActivityWatch の記録から活動ログDB に入れる。
+過去の研究・開発・ゲームを、この端末の ActivityWatch の記録からPC作業DB に入れる。
 
 判定の決まり（activity_rules.py）を変えたときに、過去の分を書き直すのにも使う。
 
 使い方（リポジトリ直下で）:
-    python -m tools.backfill_activity --from 2026-10-03            # dry-run。書く行を出すだけ
-    python -m tools.backfill_activity --from 2026-10-03 --apply    # 活動ログDB に書く
-    python -m tools.backfill_activity --from 2026-12-16 --to 2026-12-16 --apply   # 1日だけ
+    python -m tools.backfill_pc_work --from 2026-10-03            # dry-run。書く行を出すだけ
+    python -m tools.backfill_pc_work --from 2026-10-03 --apply    # PC作業DB に書く
+    python -m tools.backfill_pc_work --from 2026-12-16 --to 2026-12-16 --apply   # 1日だけ
 """
 
 import argparse
@@ -14,7 +14,7 @@ import logging
 import sys
 from datetime import date, datetime, timedelta, timezone
 
-import activity_log
+import pc_work_log
 
 _JST = timezone(timedelta(hours=9))
 
@@ -26,17 +26,17 @@ def build_dates(first: date, last: date) -> list[date]:
 
 def main() -> int:
     yesterday = datetime.now(_JST).date() - timedelta(days=1)
-    parser = argparse.ArgumentParser(description="過去の研究・開発・ゲームを活動ログDB に入れる")
+    parser = argparse.ArgumentParser(description="過去の研究・開発・ゲームをPC作業DB に入れる")
     parser.add_argument("--from", dest="first", type=date.fromisoformat, required=True)
     parser.add_argument("--to", dest="last", type=date.fromisoformat, default=yesterday)
-    parser.add_argument("--apply", action="store_true", help="実際に活動ログDB へ書く")
+    parser.add_argument("--apply", action="store_true", help="実際にPC作業DB へ書く")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     failed = [
         day
         for day in build_dates(args.first, args.last)
-        if not activity_log.update(day, dry_run=not args.apply)
+        if not pc_work_log.update(day, dry_run=not args.apply)
     ]
     if failed:
         logging.error("書けなかった日: %s", ", ".join(day.isoformat() for day in failed))

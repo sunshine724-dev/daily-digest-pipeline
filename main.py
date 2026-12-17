@@ -23,8 +23,8 @@ from collectors import (
     gcal_collector,
     whatpulse_collector,
 )
-import activity_log
 import formatter
+import pc_work_log
 import uploader
 import config
 import user_activity
@@ -37,9 +37,9 @@ _JST = timezone(timedelta(hours=9))
 # 何時間も止まるため、直近に操作がない回は実行しない
 _ACTIVE_USER_IDLE_LIMIT_SECONDS = 10 * 60
 
-# 定期起動は Daily Digest のページがあると次から何もしない。活動ログだけ失敗した日が
+# 定期起動は Daily Digest のページがあると次から何もしない。PC作業DB だけ失敗した日が
 # 抜けたままにならないよう、次の回で前の日の分も書き直す
-_ACTIVITY_REWRITE_DAYS = 2
+_PC_WORK_REWRITE_DAYS = 2
 
 
 # ロギング設定
@@ -164,11 +164,11 @@ def build_target_dates(
     return target_dates
 
 
-def build_activity_dates(target_dates: list[str]) -> list[date]:
-    """活動ログを書く日の一覧を作る。対象日に、その前の数日を足す。"""
+def build_pc_work_dates(target_dates: list[str]) -> list[date]:
+    """PC作業DB に書く日の一覧を作る。対象日に、その前の数日を足す。"""
     days = [date.fromisoformat(target_date) for target_date in target_dates]
     first = min(days)
-    earlier = [first - timedelta(days=n) for n in range(_ACTIVITY_REWRITE_DAYS, 0, -1)]
+    earlier = [first - timedelta(days=n) for n in range(_PC_WORK_REWRITE_DAYS, 0, -1)]
     return earlier + days
 
 
@@ -314,13 +314,13 @@ def main() -> None:
             all_success = False
 
     if "activitywatch" in config.COLLECTORS:
-        activity_dates = (
+        pc_work_dates = (
             [date.fromisoformat(shifted_today_str)]
             if args.dry_run
-            else build_activity_dates(target_dates)
+            else build_pc_work_dates(target_dates)
         )
-        for activity_date in activity_dates:
-            if not activity_log.update(activity_date, dry_run=args.dry_run):
+        for pc_work_date in pc_work_dates:
+            if not pc_work_log.update(pc_work_date, dry_run=args.dry_run):
                 all_success = False
 
     if all_success:

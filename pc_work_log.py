@@ -1,5 +1,5 @@
 """
-PC での研究・開発・ゲームを、いつからいつまでかの行にして活動ログDB に書く。
+PC での研究・開発・ゲームを、いつからいつまでかの行にして PC作業DB に書く。
 
 ウィンドウ名は種類の判定にだけ使い、Notion には送らない。
 """
@@ -34,7 +34,7 @@ _RETRY_DELAY_SECONDS = 2
 
 
 @dataclass(frozen=True)
-class ActivityBlock:
+class WorkBlock:
     """同じ種類の作業が続いた時間。minutes は実際に操作していた分数。"""
 
     kind: str
@@ -48,7 +48,7 @@ def build_blocks(
     target_date: date,
     research_titles: Collection[str],
     words: activity_rules.ActivityWords,
-) -> list[ActivityBlock]:
+) -> list[WorkBlock]:
     """
     ウィンドウイベントを、種類ごとのまとまりにする。
 
@@ -97,11 +97,11 @@ def build_blocks(
         else:
             merged.append((kind, slot, slot + _SLOT, kinds[kind]))
     return [
-        ActivityBlock(kind, start, end, round(total / 60)) for kind, start, end, total in merged
+        WorkBlock(kind, start, end, round(total / 60)) for kind, start, end, total in merged
     ]
 
 
-def collect_blocks(target_date: date) -> list[ActivityBlock] | None:
+def collect_blocks(target_date: date) -> list[WorkBlock] | None:
     """
     対象日のまとまりを ActivityWatch から作る。
 
@@ -121,15 +121,15 @@ def collect_blocks(target_date: date) -> list[ActivityBlock] | None:
     return build_blocks(events, target_date, research_titles, words)
 
 
-def build_properties(key: str, block: ActivityBlock) -> dict[str, Any]:
-    """活動ログDB の1行分のプロパティを組み立てる。"""
+def build_properties(key: str, block: WorkBlock) -> dict[str, Any]:
+    """PC作業DB の1行分のプロパティを組み立てる。"""
     title = f"{block.kind} {block.start.month}/{block.start.day} {block.start:%H:%M}"
     return {
         "名前": {"title": [{"text": {"content": title}}]},
         "種類": {"select": {"name": block.kind}},
         "時間": {"date": {"start": block.start.isoformat(), "end": block.end.isoformat()}},
-        "実時間分": {"number": block.minutes},
-        "記録元": {"select": {"name": config.DEVICE_NAME}},
+        "操作分": {"number": block.minutes},
+        "端末": {"select": {"name": config.DEVICE_NAME}},
         "キー": {"rich_text": [{"text": {"content": key}}]},
     }
 
@@ -155,12 +155,12 @@ def _request(method: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
     return resp.json()
 
 
-def replace_day(target_date: date, blocks: list[ActivityBlock]) -> None:
+def replace_day(target_date: date, blocks: list[WorkBlock]) -> None:
     """
     この端末の対象日の行を、渡した一覧と同じにする。
 
     足りない行は作り、ある行は上書きし、余った行はゴミ箱へ入れる。
-    ほかの端末の行や、睡眠・バイトの行には触らない。
+    ほかの端末の行には触らない。
 
     Raises:
         requests.RequestException: Notion API への書き込みに失敗したとき
@@ -172,7 +172,7 @@ def replace_day(target_date: date, blocks: list[ActivityBlock]) -> None:
     }
     found = _request(
         "POST",
-        f"/databases/{config.ACTIVITY_DB_ID}/query",
+        f"/databases/{config.PC_WORK_DB_ID}/query",
         {"filter": {"property": "キー", "rich_text": {"starts_with": prefix}}, "page_size": 100},
     )
     for page in found.get("results", []):
@@ -184,13 +184,13 @@ def replace_day(target_date: date, blocks: list[ActivityBlock]) -> None:
         _request(
             "POST",
             "/pages",
-            {"parent": {"database_id": config.ACTIVITY_DB_ID}, "properties": properties},
+            {"parent": {"database_id": config.PC_WORK_DB_ID}, "properties": properties},
         )
 
 
 def update(target_date: date, dry_run: bool = False) -> bool:
     """
-    対象日の研究・開発・ゲームを活動ログDB に書く。
+    対象日の研究・開発・ゲームを PC作業DB に書く。
 
     ActivityWatch から読めなかったときは、前に書いた行を消さずに残す。
 
@@ -208,13 +208,13 @@ def update(target_date: date, dry_run: bool = False) -> bool:
         if dry_run:
             for block in blocks:
                 logger.info(
-                    f"活動: {block.kind} {block.start:%m/%d %H:%M}〜{block.end:%H:%M}"
+                    f"PC作業: {block.kind} {block.start:%m/%d %H:%M}〜{block.end:%H:%M}"
                     f"（操作 {block.minutes}分）"
                 )
         else:
             replace_day(target_date, blocks)
-        logger.info(f"活動ログ: {target_date} は {len(blocks)}件")
+        logger.info(f"PC作業DB: {target_date} は {len(blocks)}件")
         return True
     except (requests.RequestException, ValueError) as e:
-        logger.error(f"活動ログを書けませんでした（{target_date}）: {e}")
+        logger.error(f"PC作業DB に書けませんでした（{target_date}）: {e}")
         return False

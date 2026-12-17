@@ -1,4 +1,4 @@
-"""研究・開発・ゲームの判定と、活動ログDB への書き込みのテスト"""
+"""研究・開発・ゲームの判定と、PC作業DB への書き込みのテスト"""
 
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
-import activity_log
+import pc_work_log
 import activity_rules
 import claude_sessions
 from activity_rules import DEVELOPMENT, GAME, RESEARCH, ActivityWords
@@ -31,7 +31,7 @@ def _event(hhmm: str, minutes: float, app: str, title: str = "", day: int = 16) 
 
 
 def _build(*events: dict) -> list[tuple[str, str, str, int]]:
-    blocks = activity_log.build_blocks(list(events), DAY, set(), WORDS)
+    blocks = pc_work_log.build_blocks(list(events), DAY, set(), WORDS)
     return [(b.kind, f"{b.start:%H:%M}", f"{b.end:%H:%M}", b.minutes) for b in blocks]
 
 
@@ -153,14 +153,14 @@ class _Resp:
         return self._body
 
 
-def _block(hour: int) -> activity_log.ActivityBlock:
+def _block(hour: int) -> pc_work_log.WorkBlock:
     start = datetime(2026, 12, 16, hour, tzinfo=JST)
-    return activity_log.ActivityBlock(DEVELOPMENT, start, start + timedelta(hours=1), 50)
+    return pc_work_log.WorkBlock(DEVELOPMENT, start, start + timedelta(hours=1), 50)
 
 
 class TestReplaceDay:
     def test_rows_are_updated_created_and_archived_to_match(self, monkeypatch):
-        monkeypatch.setattr(activity_log.config, "DEVICE_NAME", "Mac")
+        monkeypatch.setattr(pc_work_log.config, "DEVICE_NAME", "Mac")
         calls = []
         found = [
             {"id": f"page-{n}", "properties": {"キー": {"rich_text": [
@@ -172,8 +172,8 @@ class TestReplaceDay:
             calls.append((method, url.rsplit("/v1", 1)[1], json))
             return _Resp({"results": found} if url.endswith("/query") else {})
 
-        monkeypatch.setattr(activity_log.requests, "request", fake_request)
-        activity_log.replace_day(DAY, [_block(10), _block(12)])
+        monkeypatch.setattr(pc_work_log.requests, "request", fake_request)
+        pc_work_log.replace_day(DAY, [_block(10), _block(12)])
 
         query, update, archive, create = calls
         assert query[2]["filter"]["rich_text"] == {"starts_with": "pc:Mac:2026-12-16:"}
@@ -186,35 +186,35 @@ class TestReplaceDay:
         }
 
     def test_window_titles_are_not_sent(self):
-        blocks = activity_log.build_blocks(
+        blocks = pc_work_log.build_blocks(
             [_event("10:00", 15, "Ghostty", "秘密の会話名")], DAY, set(), WORDS
         )
 
-        sent = json.dumps(activity_log.build_properties("k", blocks[0]), ensure_ascii=False)
+        sent = json.dumps(pc_work_log.build_properties("k", blocks[0]), ensure_ascii=False)
 
         assert "秘密の会話名" not in sent
 
 
 class TestUpdate:
-    @patch("activity_log.replace_day")
+    @patch("pc_work_log.replace_day")
     def test_rows_are_kept_when_activitywatch_is_unreachable(self, replace_day):
         with patch(
-            "activity_log.activitywatch_collector.fetch_day_events",
+            "pc_work_log.activitywatch_collector.fetch_day_events",
             side_effect=requests.ConnectionError(),
         ):
-            assert activity_log.update(DAY) is False
+            assert pc_work_log.update(DAY) is False
         replace_day.assert_not_called()
 
-    @patch("activity_log.replace_day")
-    @patch("activity_log.collect_blocks", return_value=[])
+    @patch("pc_work_log.replace_day")
+    @patch("pc_work_log.collect_blocks", return_value=[])
     def test_dry_run_does_not_write(self, _collect, replace_day):
-        assert activity_log.update(DAY, dry_run=True) is True
+        assert pc_work_log.update(DAY, dry_run=True) is True
         replace_day.assert_not_called()
 
 
-def test_activity_dates_include_the_days_before():
-    from main import build_activity_dates
+def test_pc_work_dates_include_the_days_before():
+    from main import build_pc_work_dates
 
-    assert build_activity_dates(["2026-12-16"]) == [
+    assert build_pc_work_dates(["2026-12-16"]) == [
         date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 16),
     ]
