@@ -30,9 +30,12 @@ GAME = "ゲーム"
 # Win は「.exe」付き、Mac は表示名で届く。小文字にして .exe を外した名前で比べる
 _GAME_APPS = re.compile(
     r"minecraft|^javaw$|rocketleague|monsterhunter|^steam|epicgameslauncher|modrinth"
+    r"|valorant|summerpockets|^siglusengine|^starrail$|^noita$|^genshinimpact$|fortnite"
 )
 _TERMINAL_APPS = frozenset({"ghostty", "windowsterminal", "wezterm", "wezterm-gui"})
-_DEVELOPMENT_APPS = frozenset({"code", "xcode", "unity"})
+_DEVELOPMENT_APPS = frozenset(
+    {"code", "xcode", "unity", "rider64", "antigravity", "antigravity ide"}
+)
 _BROWSER_APPS = frozenset({"google chrome", "chrome", "safari"})
 # 開いているのが研究のスライドだけなので、名前を見ずに研究とする（2026-12-17 決定）
 _RESEARCH_APPS = frozenset({"microsoft powerpoint", "powerpnt"})
@@ -46,7 +49,11 @@ _DEVELOPMENT_WORDS = (
     "docker", "systemd", "Forgejo", "Stack Overflow", "Qiita", "Zenn",
 )
 _NOT_COUNTED_WORDS = re.compile(r"YouTube|\.ipynb")
-_IDLE_TERMINAL = re.compile(r"^(~|claude|claude code|finder|)$|^/Volumes|notes/daily", re.IGNORECASE)
+_IDLE_TERMINAL = re.compile(
+    r"^(~|claude|claude code|finder|(windows )?powershell|(windows )?terminal|)$"
+    r"|^/Volumes|notes/daily",
+    re.IGNORECASE,
+)
 
 # Claude Code は会話名の前に、状態を表す記号（✳ や、回っている間の ◐ ⠂ など）を付ける
 _STATUS_MARK = re.compile(r"^[✳◐-◓⠀-⣿·*\s]+")
